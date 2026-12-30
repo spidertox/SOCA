@@ -1,49 +1,148 @@
-# SOCA — SpiderTox Labs Open Computer Agent
+# About SpiderTox Labs Open Computer Agent (SOCA)
 
-An open computer-use agent core written in **Rust + [KSHANA](https://github.com/spidertox/kshana)**,
-inspired by NVIDIA NOCA's controller design and adapted for Android / [AntiTox Code](https://antitox-code.pages.dev/).
+SpiderTox Labs Open Computer Agent (SOCA) provides an agent runtime and
+three target-side controllers for computer-use automation on Android. The
+agent decides actions; the applications, screen, browser, and shell it
+controls run on the linked phone. SOCA is written in **Rust** and
+**[KSHANA](https://github.com/spidertox/kshana)**, and is built to run
+inside [AntiTox Code](https://antitox-code.pages.dev/), the Android app for
+AI coding agents on a phone.
 
 > We don't chase the future. We spin it. — SpiderTox Labs
 
-## Components
+The **operator** is the agent session: it observes the target, plans with a
+configured model route, and requests controller actions. The **target** is
+the Android phone. Registering a target, starting a session, and approving
+sensitive actions are separate operations, and every action passes the
+policy engine before it reaches the phone.
 
-- **`crates/soca-core`** (Rust, std-only, zero external crates)
-  - Controller types for computer / browser / terminal actions and observations
-  - Policy engine: banking, UPI and authenticator apps hard-blocked; OTP/PIN
-    typing and Send/Pay/Delete taps require user approval; dangerous shell
-    commands denied; filesystem path jail; strict mode; per-app allowlist
-  - Strict JSON wire format, append-only audit log (secrets redacted)
-  - Terminal controller: timeout, working-directory jail, environment
-    scrubbing, output truncation, symlink-escape denial
-  - Browser controller: Chrome DevTools Protocol client over a std-only
-    WebSocket implementation, plus a mock for tests
-  - Model planner: OpenAI-compatible client interface, prompt builder,
-    strict action parser with repair loop, token budget tracking
-  - Session state machine: step limits, backoff retry, approval flow, audit
-  - Mock device for end-to-end tests without a phone
-- **`crates/soca-server`** (Rust) — localhost-only HTTP API with token auth
-  (constant-time compare): `/health`, `/observe`, `/action`, `/approve`,
-  `/session`; policy responses 403/409, rate limit 429, body cap 413.
-- **`kshana/agent.ksh`** ([KSHANA](https://github.com/spidertox/kshana)) —
-  the agent decision loop in KSHANA's canonical symbol syntax: observe,
-  policy check, decide, act, stop on approval/deny/stuck/max-steps.
+**Start here:** [Controllers](#controllers-and-target-access) ·
+[Execution modes](#execution-modes) · [Before you start](#before-you-start) ·
+[Quickstart](#quickstart) · [Security model](#security-model) ·
+[Status](#status)
 
-## Verify
+## Controllers and target access
+
+Each controller is reached through one authenticated local API. The agent
+session sends controller requests directly to the target; a bearer token,
+policy rules, and an append-only audit log govern every request.
+
+| Controller | Operations | Implementation |
+| --- | --- | --- |
+| **Computer** | Capture screen observations, inspect accessible controls, and execute grounded actions: tap, long-press, swipe, type, back, home, open app | Android Accessibility Service for the control tree and gestures, MediaProjection for screenshots; Rust policy-checked action API |
+| **Browser** | Read indexed page state, navigate, interact with elements and tabs | Chrome DevTools Protocol (CDP) client written in std-only Rust (WebSocket, SHA-1, base64) |
+| **Terminal** | Execute commands with timeouts, and read or write target files inside a jailed workspace | Persistent shell with working-directory jail, environment scrubbing, output truncation, and symlink-escape denial |
+
+The controllers can run independently of the agent. A mock device with the
+same controller interface is included, so the full observe → decide → act
+loop can be tested without a phone.
+
+## Execution modes
+
+SOCA supports three execution modes:
+
+| Mode | Who selects actions | Interface |
+| --- | --- | --- |
+| Native | The SOCA session plans and executes an autonomous task using a configured model route, with approvals for sensitive actions | Rust session state machine: step limits, backoff retry, approval flow, audit |
+| KSHANA | The agent loop written in KSHANA observes, checks policy, decides, and acts in canonical symbol syntax | `kshana/agent.ksh` against the SOCA server API |
+| Lite | An operator or external coding agent interprets observations and chooses each controller request directly | `GET /observe`, `POST /action`, `POST /approve` on the local server |
+
+Direct Lite requests do not require a model route. Autonomous modes require
+an OpenAI-compatible inference endpoint; localhost models (Ollama,
+llama.cpp) work with the std-only client, and hosted HTTPS APIs need a TLS
+feature or local proxy.
+
+## Common use cases
+
+- **Phone application tasks:** Inspect accessible controls or screenshots,
+  perform native input, and inspect the resulting state.
+- **Browser tasks:** Navigate and interact with indexed page elements, then
+  inspect page state.
+- **Command and file tasks:** Run target-side commands in the AntiTox Linux
+  environment or exchange task inputs and outputs through the file
+  interface.
+- **Coding-agent tasks:** Let an AI coding agent in AntiTox Code operate the
+  phone it is building for — install, open, tap through, and verify.
+
+## Before you start
+
+| Requirement | Details |
+| --- | --- |
+| Operator platform | Rust toolchain for the core and server; KSHANA for the agent loop. The core is std-only with zero external crates. |
+| Target device | An Android phone with the Accessibility Service enabled by the user in Settings, and screenshot permission granted for visual capture. |
+| Model route | Optional for Lite mode. Native mode needs an OpenAI-compatible endpoint; localhost models work out of the box. |
+| Approvals | Sensitive actions always wait for the user. There is no setting that removes approval for OTP/PIN entry or payment actions. |
+
+## Quickstart
 
 ```bash
-cargo test          # 47/47 tests
+# Build and test the Rust core and server
+cargo test
+
+# Check the KSHANA agent loop
 kshana check --canonical --strict kshana/agent.ksh
+
+# Run the local controller server (127.0.0.1 only, token auth)
+cargo run -p soca-server
 ```
 
-## Honest status
+Then drive it in Lite mode:
 
-- Rust + KSHANA core is implemented and test-verified against a mock device.
-- Not yet tested on a real phone.
-- Hosted model APIs over HTTPS need a TLS feature or local proxy; localhost
-  models (Ollama / llama.cpp) work with the std-only client.
-- CDP browser control is not yet verified against real Chrome.
-- The KSHANA loop is rule-based; the model planner lives in the Rust session.
+```bash
+curl -H "Authorization: Bearer <token>" http://127.0.0.1:8765/observe
+curl -H "Authorization: Bearer <token>" -X POST http://127.0.0.1:8765/action \
+  -d '{"kind":"open_app","package":"com.whatsapp"}'
+```
+
+Policy responses are explicit: `403` denied, `409` needs approval,
+`429` rate limited, `413` body too large.
+
+## Security model
+
+Security is a controller-side property, not a prompt instruction. The Rust
+policy engine checks every action before it reaches the target:
+
+- **Hard-blocked apps:** banking, UPI/payment, and authenticator apps cannot
+  be opened or operated, unless the user explicitly allowlists them.
+- **Approval-gated actions:** typing OTP/PIN/password-like text and tapping
+  Send, Pay, or Delete wait for user approval; a hard deny cannot be
+  approved away.
+- **Dangerous commands denied:** destructive shell patterns such as
+  recursive force-delete of root paths, privilege escalation, and package
+  uninstall are refused.
+- **Filesystem jail:** terminal and file operations stay inside the
+  workspace; symlink escapes are denied.
+- **Audit log:** every action and policy decision is appended to a JSONL
+  audit log with secrets redacted.
+- **Local only:** the server binds `127.0.0.1`, requires a bearer token
+  compared in constant time, and rate-limits requests.
+- **Strict mode:** optionally require approval for every action.
+
+## Status
+
+- Rust core, server, and KSHANA agent loop are implemented and verified:
+  `cargo test` passes 47/47, and the KSHANA loop completes a multi-step task
+  against the server and mock device, including an approval-gated Send.
+- Not yet tested on a real phone; Android integration into AntiTox Code is
+  the next step.
+- CDP browser control is not yet verified against real Chrome; close/switch
+  tab return explicit not-wired errors.
+- The KSHANA loop is rule-based; the model planner lives in the Rust
+  session, and calling it from KSHANA is a next step.
+- KSHANA source (`.ksh`) is shown as Shell in GitHub's language bar because
+  Linguist registers `.ksh` as KornShell. The agent logic is KSHANA.
+
+## Next steps
+
+- Integrate the Android target side into AntiTox Code and test on a real
+  phone.
+- Verify the browser controller against real Chrome.
+- Add TLS for hosted model APIs, or document the local-proxy route.
+- Call the Rust model planner from the KSHANA loop.
 
 ## License
 
 GPL-3.0. See [LICENSE](LICENSE).
+
+SOCA's design is inspired by NVIDIA-Labs Open Computer Agent (NOCA); the
+code here is original SpiderTox Labs work for Android.
