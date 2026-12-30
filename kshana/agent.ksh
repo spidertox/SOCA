@@ -26,6 +26,8 @@
 #                     warna "Shiv")
 #   SOCA_APP          target package override (warna task ke keyword
 #                     se: whatsapp/telegram/signal/chrome/...)
+#   SOCA_PLANNER      "rule" (default) ya "model" (live server ke
+#                     POST /plan se Rust LLM planner call karta hai)
 #   SOCA_MAX_STEPS    step cap, default 20
 #   SOCA_AUTO_APPROVE "1" ho to 409 needs_approval par khud
 #                     POST /approve kar deta hai (sirf test/demo;
@@ -37,7 +39,7 @@
 # 3 approval pending, 4 repeated observation, 5 action fail x2,
 # 6 max steps.
 
-%Cfgs{base:s,token:s,dry:b,auto:b,max:i}
+%Cfgs{base:s,token:s,dry:b,auto:b,max:i,planner:s}
 
 # ---------- policy mirror (soca-core policy.rs ki parchaai) ----------
 
@@ -330,6 +332,15 @@ $post(cfg:Cfgs,path:s,json:s):s{
   ^hposth(cfg.base+path,json,headers(cfg))
 }
 
+#needs Net Stdio
+$plan_remote(cfg:Cfgs,task:s,obs:s,step:i):s{
+  req:="{\"task\":"+q(task)+",\"observation\":"+obs+",\"step\":"+ts(step)+",\"max_steps\":"+ts(cfg.max)+"}"
+  resp:=post(cfg,"/plan",req)
+  ?resp==""||!js(resp){^""}
+  ?jget(resp,"ok")!="true"{^""}
+  ^jget(resp,"action_json")
+}
+
 # ---------- main loop ----------
 
 #needs Net Stdio Env
@@ -342,7 +353,9 @@ $main():v{
   ~|base|>0&&suf(base,"/"){base:=base[0:|base|-1]}
   max_steps:=ti(env("SOCA_MAX_STEPS"))
   ?max_steps<=0{max_steps:=20}
-  cfg:=Cfgs{base,env("SOCA_TOKEN"),base=="",env("SOCA_AUTO_APPROVE")=="1",max_steps}
+  planner:=lo(tr(env("SOCA_PLANNER")))
+  ?planner==""{planner:="rule"}
+  cfg:=Cfgs{base,env("SOCA_TOKEN"),base=="",env("SOCA_AUTO_APPROVE")=="1",max_steps,planner}
 
   mode:="generic"
   ?is_messaging(task)||env("SOCA_MESSAGE")!=""{mode:="messaging"}
@@ -358,7 +371,7 @@ $main():v{
 
   mode_name:="live"
   ?cfg.dry{mode_name:="dry-run"}
-  audit("start",0,"\"task\":"+q(task)+",\"mode\":"+q(mode)+",\"transport\":"+q(mode_name)+",\"base\":"+q(cfg.base)+",\"app\":"+q(app)+",\"chat\":"+q(chat)+",\"max_steps\":"+ts(cfg.max)+",\"auto_approve\":"+ts(cfg.auto))
+  audit("start",0,"\"task\":"+q(task)+",\"mode\":"+q(mode)+",\"planner\":"+q(cfg.planner)+",\"transport\":"+q(mode_name)+",\"base\":"+q(cfg.base)+",\"app\":"+q(app)+",\"chat\":"+q(chat)+",\"max_steps\":"+ts(cfg.max)+",\"auto_approve\":"+ts(cfg.auto))
 
   state:=0
   step:=0
@@ -389,10 +402,22 @@ $main():v{
       !!
     }
 
-    action:=decide(obs,state,mode,task,app,chat,msg)
+    action:=""
+    ?cfg.planner=="model"&&!cfg.dry{
+      action:=plan_remote(cfg,task,obs,step)
+      ?action==""||!js(action){
+        audit("error",step,"\"where\":\"plan\",\"detail\":"+q(fe()))
+        reason:="plan_failed"
+        exit_code:=1
+        !!
+      }
+    }:{
+      action:=decide(obs,state,mode,task,app,chat,msg)
+    }
     kind:=jget(action,"kind")
     label:=""
     ?kind=="tap_control"{label:=ctrl_text(obs,jget(action,"id"))}
+    typed:=jget(action,"text")
 
     verdict:="allow"
     note:=""
@@ -403,7 +428,7 @@ $main():v{
     ?risky_label(label){
       verdict:="needs_approval";note:="risky tap label '"+label+"', user approval chahiye"
     }
-    ?kind=="type_text"&&secret_like(msg){
+    ?kind=="type_text"&&secret_like(typed){
       verdict:="needs_approval";note:="OTP/secret jaisa text type ho raha hai, user approval chahiye"
     }
     audit("policy",step,"\"verdict\":"+q(verdict)+",\"note\":"+q(note))

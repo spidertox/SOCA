@@ -248,3 +248,302 @@ fn body_size_limit_returns_413() {
         200
     );
 }
+
+struct StubTransport {
+    pkg: String,
+    actions: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl soca_core::Transport for StubTransport {
+    fn observe(&mut self) -> Result<soca_core::Observation, String> {
+        let mut c = soca_core::Control::new("e1", "Send");
+        c.clickable = true;
+        c.bounds = [0.4, 0.7, 0.6, 0.8];
+        Ok(soca_core::Observation {
+            package: self.pkg.clone(),
+            activity: "StubActivity".into(),
+            controls: vec![c],
+            screenshot_b64: String::new(),
+            screen_w: 1080,
+            screen_h: 2400,
+            timestamp_ms: 1,
+        })
+    }
+
+    fn execute(&mut self, action: &soca_core::Action) -> Result<soca_core::ActionResult, String> {
+        self.actions.lock().unwrap().push(action.kind().to_string());
+        Ok(soca_core::ActionResult::ok(format!("stub:{}", action.kind())))
+    }
+}
+
+fn spawn_fake_model(replies: Vec<&'static str>) -> String {
+    use std::net::TcpListener;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for reply in replies {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let mut raw = Vec::new();
+            let mut buf = [0u8; 4096];
+            let header_end = loop {
+                if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break pos + 4;
+                }
+                let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    return;
+                }
+                raw.extend_from_slice(&buf[..n]);
+            };
+            let headers = String::from_utf8_lossy(&raw[..header_end]).to_string();
+            let content_len: usize = headers
+                .lines()
+                .find_map(|l| {
+                    let (k, v) = l.split_once(':')?;
+                    (k.trim().eq_ignore_ascii_case("content-length"))
+                        .then(|| v.trim().parse().ok())
+                        .flatten()
+                })
+                .unwrap_or(0);
+            let mut body = raw[header_end..].to_vec();
+            while body.len() < content_len {
+                let n = stream.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                body.extend_from_slice(&buf[..n]);
+            }
+            let escaped = soca_core::json::escape(reply);
+            let resp_body = format!(
+                r#"{{"choices":[{{"message":{{"content":"{escaped}"}}}}],"usage":{{"prompt_tokens":10,"completion_tokens":5}}}}"#
+            );
+            let http = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                resp_body.len(),
+                resp_body
+            );
+            let _ = stream.write_all(http.as_bytes());
+        }
+    });
+    format!("http://127.0.0.1:{port}/v1")
+}
+
+fn wait_for_session(port: u16, token: &str, needle: &str) -> String {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let (status, body) = request(port, "GET", "/session", Some(token), "");
+        assert_eq!(status, 200, "{body}");
+        if body.contains(needle) {
+            return body;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for '{needle}', last: {body}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn server_uses_injected_transport() {
+    let sandbox = temp_dir("injected");
+    let actions = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut config = ServerConfig::new("tok-inj".into(), sandbox.clone());
+    config.port = 0;
+    config.audit_path = Some(sandbox.join("audit.jsonl"));
+    let server = Server::with_transport(
+        config,
+        Box::new(StubTransport {
+            pkg: "org.antitox.stub".into(),
+            actions: actions.clone(),
+        }),
+    )
+    .unwrap();
+    let listener = server.bind().unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let serving = server.clone();
+    std::thread::spawn(move || {
+        let _ = serving.serve_listener(listener);
+    });
+
+    let (status, body) = request(port, "GET", "/observe", Some("tok-inj"), "");
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("org.antitox.stub"), "{body}");
+    assert!(body.contains("\"id\":\"e1\""), "{body}");
+
+    let (status, body) = request(port, "POST", "/action", Some("tok-inj"), r#"{"kind":"back"}"#);
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("stub:back"), "{body}");
+    assert_eq!(*actions.lock().unwrap(), vec!["back"]);
+}
+
+#[test]
+fn session_start_runs_autonomous_agent_with_approval_gate() {
+    let model_url = spawn_fake_model(vec![
+        r#"{"kind":"tap_control","id":"e1"}"#,
+        r#"{"kind":"done","summary":"sent successfully"}"#,
+    ]);
+    let sandbox = temp_dir("auto");
+    let actions = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut config = ServerConfig::new("tok-auto".into(), sandbox.clone());
+    config.port = 0;
+    config.audit_path = Some(sandbox.join("audit.jsonl"));
+    config.model_url = Some(model_url);
+    config.model_name = Some("fake-llm".into());
+    config.max_steps = 5;
+
+    let server = Server::with_transport(
+        config,
+        Box::new(StubTransport {
+            pkg: "com.whatsapp".into(),
+            actions: actions.clone(),
+        }),
+    )
+    .unwrap();
+    let listener = server.bind().unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let serving = server.clone();
+    std::thread::spawn(move || {
+        let _ = serving.serve_listener(listener);
+    });
+
+    let (status, body) = request(
+        port,
+        "POST",
+        "/session/start",
+        Some("tok-auto"),
+        r#"{"task":"tap Send"}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("\"mode\":\"native\""), "{body}");
+
+    // Double-start while running returns 409.
+    let (status, _) = request(
+        port,
+        "POST",
+        "/session/start",
+        Some("tok-auto"),
+        r#"{"task":"second"}"#,
+    );
+    assert_eq!(status, 409);
+
+    // Wait until Agent pauses for approval on "Send".
+    let waiting = wait_for_session(port, "tok-auto", r#""state":"awaiting_approval""#);
+    assert!(waiting.contains(r#""pending_approval":true"#), "{waiting}");
+    assert!(waiting.contains(r#""tap_control""#), "{waiting}");
+    assert!(actions.lock().unwrap().is_empty());
+
+    // Approve -> Agent executes tap_control, calls model again, finishes done.
+    let (status, body) =
+        request(port, "POST", "/approve", Some("tok-auto"), r#"{"approve":true}"#);
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("approved"), "{body}");
+
+    let done = wait_for_session(port, "tok-auto", r#""state":"completed""#);
+    assert!(done.contains("sent successfully"), "{done}");
+    assert_eq!(*actions.lock().unwrap(), vec!["tap_control"]);
+}
+
+#[test]
+fn session_stop_cancels_waiting_approval() {
+    let model_url = spawn_fake_model(vec![r#"{"kind":"tap_control","id":"e1"}"#]);
+    let sandbox = temp_dir("stop");
+    let actions = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut config = ServerConfig::new("tok-stop".into(), sandbox);
+    config.port = 0;
+    config.model_url = Some(model_url);
+    config.model_name = Some("fake-llm".into());
+
+    let server = Server::with_transport(
+        config,
+        Box::new(StubTransport {
+            pkg: "com.whatsapp".into(),
+            actions: actions.clone(),
+        }),
+    )
+    .unwrap();
+    let listener = server.bind().unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let serving = server.clone();
+    std::thread::spawn(move || {
+        let _ = serving.serve_listener(listener);
+    });
+
+    let (status, _) = request(
+        port,
+        "POST",
+        "/session/start",
+        Some("tok-stop"),
+        r#"{"task":"tap Send"}"#,
+    );
+    assert_eq!(status, 200);
+    wait_for_session(port, "tok-stop", r#""state":"awaiting_approval""#);
+
+    let (status, body) = request(port, "POST", "/session/stop", Some("tok-stop"), "");
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains(r#""state":"stopped""#), "{body}");
+
+    std::thread::sleep(std::time::Duration::from_millis(80));
+    let (_, after) = request(port, "GET", "/session", Some("tok-stop"), "");
+    assert!(after.contains(r#""state":"stopped""#), "{after}");
+    assert!(actions.lock().unwrap().is_empty());
+}
+
+#[test]
+fn plan_endpoint_returns_503_without_model() {
+    let srv = start("plan-nomodel", 600, 1024 * 1024);
+    let (status, body) = request(
+        srv.port,
+        "POST",
+        "/plan",
+        Some(&srv.token),
+        r#"{"task":"send hello"}"#,
+    );
+    assert_eq!(status, 503, "{body}");
+}
+
+#[test]
+fn plan_endpoint_proposes_repairs_and_policy_checks_without_executing() {
+    let model_url = spawn_fake_model(vec![
+        r#"not valid json at all"#,
+        r#"{"kind":"tap_control","id":"e1"}"#,
+    ]);
+    let sandbox = temp_dir("plan");
+    let actions = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut config = ServerConfig::new("tok-plan".into(), sandbox);
+    config.port = 0;
+    config.model_url = Some(model_url);
+    config.model_name = Some("fake-llm".into());
+
+    let server = Server::with_transport(
+        config,
+        Box::new(StubTransport {
+            pkg: "com.whatsapp".into(),
+            actions: actions.clone(),
+        }),
+    )
+    .unwrap();
+    let listener = server.bind().unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let serving = server.clone();
+    std::thread::spawn(move || {
+        let _ = serving.serve_listener(listener);
+    });
+
+    let (status, body) = request(
+        port,
+        "POST",
+        "/plan",
+        Some("tok-plan"),
+        r#"{"task":"tap Send","step":1,"max_steps":10}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains(r#""kind":"tap_control""#), "{body}");
+    assert!(body.contains(r#""action_json":"#), "{body}");
+    assert!(body.contains(r#""decision":"needs_approval""#), "{body}");
+    assert!(body.contains(r#""tokens""#), "{body}");
+    // /plan must NEVER execute the action on the transport.
+    assert!(actions.lock().unwrap().is_empty());
+}

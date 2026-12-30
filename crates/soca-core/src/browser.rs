@@ -664,6 +664,8 @@ pub mod ws {
 /// sessions) is the documented next step for the Android integration.
 pub struct CdpClientWs {
     ws: ws::WsConnection,
+    host: String,
+    port: u16,
     next_id: u64,
     url: String,
 }
@@ -690,10 +692,54 @@ impl CdpClientWs {
             None => (authority.to_string(), 9222),
         };
         let conn = ws::WsConnection::connect(&host, port, path)?;
-        let mut client = CdpClientWs { ws: conn, next_id: 1, url: String::new() };
+        let mut client = CdpClientWs {
+            ws: conn,
+            host,
+            port,
+            next_id: 1,
+            url: String::new(),
+        };
         let _ = client.call("Page.enable", json::obj(vec![]));
         let _ = client.call("Runtime.enable", json::obj(vec![]));
         Ok(client)
+    }
+
+    fn page_targets(&mut self) -> Result<Vec<(String, TabInfo)>, String> {
+        let result = self.call("Target.getTargets", json::obj(vec![]))?;
+        let mut targets = Vec::new();
+        if let Some(infos) = result.get("targetInfos").and_then(|v| v.as_arr()) {
+            for info in infos {
+                if info.get("type").and_then(|v| v.as_str()) != Some("page") {
+                    continue;
+                }
+                let id = info
+                    .get("targetId")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let url = info
+                    .get("url")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let title = info
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let active = url == self.url;
+                targets.push((
+                    id,
+                    TabInfo {
+                        index: targets.len() as u32,
+                        url,
+                        title,
+                        active,
+                    },
+                ));
+            }
+        }
+        Ok(targets)
     }
 
     /// Send one CDP command and wait for its response, skipping
@@ -828,22 +874,7 @@ impl CdpClient for CdpClientWs {
     }
 
     fn list_tabs(&mut self) -> Result<Vec<TabInfo>, String> {
-        let result = self.call("Target.getTargets", json::obj(vec![]))?;
-        let mut tabs = Vec::new();
-        if let Some(infos) = result.get("targetInfos").and_then(|v| v.as_arr()) {
-            for info in infos {
-                if info.get("type").and_then(|v| v.as_str()) != Some("page") {
-                    continue;
-                }
-                tabs.push(TabInfo {
-                    index: tabs.len() as u32,
-                    url: info.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                    title: info.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                    active: info.get("url").and_then(|v| v.as_str()) == Some(self.url.as_str()),
-                });
-            }
-        }
-        Ok(tabs)
+        Ok(self.page_targets()?.into_iter().map(|(_, info)| info).collect())
     }
 
     fn open_tab(&mut self, url: &str) -> Result<String, String> {
@@ -852,12 +883,41 @@ impl CdpClient for CdpClientWs {
         Ok(format!("opened new tab {url} (switch to it to drive it)"))
     }
 
-    fn close_tab(&mut self, _index: u32) -> Result<String, String> {
-        Err("closing arbitrary tabs needs Target session routing; not yet wired".into())
+    fn close_tab(&mut self, index: u32) -> Result<String, String> {
+        let targets = self.page_targets()?;
+        let Some((target_id, info)) = targets.get(index as usize) else {
+            return Err(format!("no tab {index} ({} open)", targets.len()));
+        };
+        if target_id.is_empty() {
+            return Err(format!("tab {index} missing targetId in CDP response"));
+        }
+        self.call(
+            "Target.closeTarget",
+            json::obj(vec![("targetId", json::s(target_id))]),
+        )?;
+        Ok(format!("closed tab {index} ({})", info.url))
     }
 
-    fn switch_tab(&mut self, _index: u32) -> Result<String, String> {
-        Err("switching tabs needs a new CDP connection to that target; not yet wired".into())
+    fn switch_tab(&mut self, index: u32) -> Result<String, String> {
+        let targets = self.page_targets()?;
+        let Some((target_id, info)) = targets.get(index as usize) else {
+            return Err(format!("no tab {index} ({} open)", targets.len()));
+        };
+        if target_id.is_empty() {
+            return Err(format!("tab {index} missing targetId in CDP response"));
+        }
+        let target_id = target_id.clone();
+        let target_url = info.url.clone();
+        let _ = self.call(
+            "Target.activateTarget",
+            json::obj(vec![("targetId", json::s(&target_id))]),
+        );
+        let path = format!("/devtools/page/{target_id}");
+        self.ws = ws::WsConnection::connect(&self.host, self.port, &path)?;
+        self.url = target_url.clone();
+        let _ = self.call("Page.enable", json::obj(vec![]));
+        let _ = self.call("Runtime.enable", json::obj(vec![]));
+        Ok(format!("switched to tab {index} ({target_url})"))
     }
 
     fn back(&mut self) -> Result<String, String> {

@@ -1,3 +1,7 @@
 /target
+/dist
 **/target
 *.log
+
+__pycache__/
+*.pyc

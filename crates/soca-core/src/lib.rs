@@ -22,6 +22,7 @@
 //! passes the [`Policy`] engine first. On desktop/tests,
 //! [`mock::MockDevice`] implements the transport in memory.
 
+pub mod android;
 pub mod audit;
 pub mod browser;
 pub mod json;
