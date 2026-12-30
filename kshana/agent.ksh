@@ -333,8 +333,8 @@ $post(cfg:Cfgs,path:s,json:s):s{
 }
 
 #needs Net Stdio
-$plan_remote(cfg:Cfgs,task:s,obs:s,step:i):s{
-  req:="{\"task\":"+q(task)+",\"observation\":"+obs+",\"step\":"+ts(step)+",\"max_steps\":"+ts(cfg.max)+"}"
+$plan_remote(cfg:Cfgs,task:s,obs:s,step:i,hist_items:as):s{
+  req:="{\"task\":"+q(task)+",\"observation\":"+obs+",\"history\":["+jn(hist_items,",")+"],\"step\":"+ts(step)+",\"max_steps\":"+ts(cfg.max)+"}"
   resp:=post(cfg,"/plan",req)
   ?resp==""||!js(resp){^""}
   ?jget(resp,"ok")!="true"{^""}
@@ -380,6 +380,7 @@ $main():v{
   prev_key:=""
   reason:=""
   exit_code:=0
+  hist_items:as:=[]
 
   ~step<cfg.max{
     step+=1
@@ -404,7 +405,7 @@ $main():v{
 
     action:=""
     ?cfg.planner=="model"&&!cfg.dry{
-      action:=plan_remote(cfg,task,obs,step)
+      action:=plan_remote(cfg,task,obs,step,hist_items)
       ?action==""||!js(action){
         audit("error",step,"\"where\":\"plan\",\"detail\":"+q(fe()))
         reason:="plan_failed"
@@ -490,6 +491,9 @@ $main():v{
     }
 
     audit("result",step,"\"ok\":"+ts(ok)+",\"message\":"+q(rmsg)+",\"output\":"+q(jget(resp,"output")))
+    outcome:="failed: "+rmsg
+    ?ok{outcome:="ok: "+rmsg}
+    hist_items<<"{\"step\":"+ts(step)+",\"action\":"+action+",\"outcome\":"+q(outcome)+"}"
     ?ok{
       state:=next_state(mode,state,kind)
       fails:=0

@@ -24,7 +24,7 @@ fn print_help() {
          \x20   --device <MODE>      mock | android (env SOCA_DEVICE, default mock)\n\
          \x20   --android-url <URL>  AntiTox /android MCP URL (env SOCA_ANDROID_URL)\n\
          \x20   --browser-url <URL>  AntiTox /browser MCP URL (env SOCA_BROWSER_URL)\n\
-         \x20   --android-token <K>  AntiTox X-Device-Id key (env SOCA_ANDROID_TOKEN)\n\
+         \x20   --android-token <K>  AntiTox X-Device-Id key (prefer env SOCA_ANDROID_TOKEN)\n\
          \x20   --screen <NAME>      main | virtual (env SOCA_ANDROID_SCREEN)\n\
          \x20   --screenshot         Capture screenshot on /observe (env SOCA_SCREENSHOT=1)\n\
          \x20   --model-url <URL>    OpenAI-compatible http:// URL (env SOCA_MODEL_URL)\n\
@@ -113,7 +113,13 @@ fn main() {
             "--device" => device_mode = value("--device"),
             "--android-url" => android_url = Some(value("--android-url")),
             "--browser-url" => browser_url = Some(value("--browser-url")),
-            "--android-token" => android_token = Some(value("--android-token")),
+            "--android-token" => {
+                eprintln!(
+                    "soca-server: WARNING --android-token is visible in process args; \
+                     prefer SOCA_ANDROID_TOKEN env var"
+                );
+                android_token = Some(value("--android-token"));
+            }
             "--screen" => screen = Some(value("--screen")),
             "--screenshot" => capture_screenshot = true,
             "--model-url" => model_url = Some(value("--model-url")),

@@ -11,6 +11,7 @@
   <a href="https://spidertox-labs.pages.dev"><img src="https://img.shields.io/badge/SpiderTox-Labs-5B21B6?style=for-the-badge" alt="SpiderTox Labs"></a>
   <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-core-000000?style=for-the-badge&logo=rust&logoColor=white" alt="Rust"></a>
   <a href="https://github.com/spidertox/kshana"><img src="https://img.shields.io/badge/KSHANA-agent_loop-D4A017?style=for-the-badge" alt="KSHANA"></a>
+  <a href="https://github.com/spidertox/SOCA/actions/workflows/ci.yml"><img src="https://github.com/spidertox/SOCA/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="#quickstart"><img src="https://img.shields.io/badge/tests-58%2F58_passing-B6FF3B?style=for-the-badge" alt="Tests"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL_3.0-blue?style=for-the-badge" alt="License"></a>
 </p>
@@ -66,8 +67,8 @@ policy rules, and an append-only audit log govern every request.
 
 | Controller | Operations | Implementation |
 | --- | --- | --- |
-| **Computer** | Capture screen observations, inspect accessible controls, and execute grounded actions: tap, long-press, swipe, type, back, home, open app | Android Accessibility Service for the control tree and gestures, MediaProjection for screenshots; Rust policy-checked action API |
-| **Browser** | Read indexed page state, navigate, interact with elements and tabs | Chrome DevTools Protocol (CDP) client written in std-only Rust (WebSocket, SHA-1, base64) |
+| **Computer** | Capture screen observations, inspect accessible controls, and execute grounded actions: tap, long-press, swipe, type, back, home, open app | AntiTox Code `/android` MCP bridge (`AutomationAccessibilityService` + Android 11+ `takeScreenshot`, virtual screen support); Rust policy-checked action API |
+| **Browser** | Read page state, navigate, interact with elements and tabs (including open/close/switch) | Std-only Rust Chrome DevTools Protocol (CDP) client (`ws://`), or AntiTox Code `/browser` MCP adapter via `--browser-url` |
 | **Terminal** | Execute commands with timeouts, and read or write target files inside a jailed workspace | Persistent shell with working-directory jail, environment scrubbing, output truncation, and symlink-escape denial |
 
 The controllers can run independently of the agent. A mock device with the
@@ -86,8 +87,9 @@ SOCA supports three execution modes:
 
 Direct Lite requests do not require a model route. Autonomous modes require
 an OpenAI-compatible inference endpoint; localhost models (Ollama,
-llama.cpp) work with the std-only client, and hosted HTTPS APIs need a TLS
-feature or local proxy.
+llama.cpp) work with the std-only client, and hosted HTTPS APIs use the
+stdlib local TLS proxy ([`scripts/model-proxy.py`](scripts/model-proxy.py) —
+see [docs/https-proxy.md](docs/https-proxy.md)).
 
 ## Common use cases
 
@@ -114,25 +116,48 @@ feature or local proxy.
 
 ```bash
 # Build and test the Rust core and server
-cargo test
+cargo test --workspace
+
+# Build Android ARM64 release binary (native on Termux or via NDK on host)
+bash scripts/build-android.sh
 
 # Check the KSHANA agent loop
 kshana check --canonical --strict kshana/agent.ksh
 
-# Run the local controller server (127.0.0.1 only, token auth)
+# Run the local controller server against the mock device (127.0.0.1 only)
 cargo run -p soca-server
+
+# Run against AntiTox Code's local /android and /browser MCP bridge
+SOCA_ANDROID_TOKEN="<key>" cargo run -p soca-server -- \
+  --device android \
+  --android-url http://127.0.0.1:<bridge-port>/android \
+  --browser-url http://127.0.0.1:<bridge-port>/browser \
+  --sandbox "$HOME/soca-sandbox" \
+  --strict
 ```
 
-Then drive it in Lite mode:
+Optional autonomous mode flags: `--screen virtual`, `--screenshot`,
+`--model-url http://127.0.0.1:8088/v1`, `--model <name>`, `--max-steps <N>`,
+`--token-budget <N>`, and `SOCA_MODEL_KEY` (env-only). For hosted HTTPS
+endpoints, see [docs/https-proxy.md](docs/https-proxy.md).
+
+Drive it in Lite mode (or request a proposal via `POST /plan` or run KSHANA
+with `SOCA_PLANNER=model`):
 
 ```bash
 curl -H "Authorization: Bearer <token>" http://127.0.0.1:8765/observe
 curl -H "Authorization: Bearer <token>" -X POST http://127.0.0.1:8765/action \
   -d '{"kind":"open_app","package":"com.whatsapp"}'
+curl -H "Authorization: Bearer <token>" -X POST http://127.0.0.1:8765/plan \
+  -d '{"task":"tap Send","step":1,"max_steps":10}'
 ```
 
+`POST /session/start` runs the autonomous Rust `Agent` loop on a background
+thread when `--model-url` and `--model` are configured, pausing on
+`awaiting_approval` until `POST /approve` or `POST /session/stop`.
+
 Policy responses are explicit: `403` denied, `409` needs approval,
-`429` rate limited, `413` body too large.
+`429` rate limited, `413` body too large, `503` model not configured on `/plan`.
 
 ## Security model
 
@@ -157,25 +182,34 @@ policy engine checks every action before it reaches the target:
 
 ## Status
 
-- Rust core, server, and KSHANA agent loop are implemented and verified:
-  `cargo test` passes 47/47, and the KSHANA loop completes a multi-step task
-  against the server and mock device, including an approval-gated Send.
-- Not yet tested on a real phone; Android integration into AntiTox Code is
-  the next step.
-- CDP browser control is not yet verified against real Chrome; close/switch
-  tab return explicit not-wired errors.
-- The KSHANA loop is rule-based; the model planner lives in the Rust
-  session, and calling it from KSHANA is a next step.
+- Rust core, server, Android/browser MCP adapters, autonomous session runner,
+  `POST /plan`, HTTPS model proxy, and CI (`ubuntu-latest` +
+  `aarch64-linux-android`) are implemented and verified: `cargo test --workspace`
+  passes **58/58** (zero external crates).
+- `CdpClientWs` tab operations (`list_tabs`, `open_tab`, `close_tab`,
+  `switch_tab`) are wired and tested against a local RFC 6455 WebSocket mock
+  server; verification against real Chrome is still pending.
+- `kshana/agent.ksh` supports both rule-based mode (default) and
+  `SOCA_PLANNER=model` (calling `POST /plan` with step history).
+- Not yet tested live on a real phone against AntiTox Code's `/android` and
+  `/browser` bridge; AntiTox Code UI integration (P2) is planned after the
+  next AntiTox Code stable update.
+- Hosted HTTPS models are supported via the stdlib local proxy
+  ([`scripts/model-proxy.py`](scripts/model-proxy.py),
+  [docs/https-proxy.md](docs/https-proxy.md)).
 - KSHANA source (`.ksh`) is shown as Shell in GitHub's language bar because
   Linguist registers `.ksh` as KornShell. The agent logic is KSHANA.
 
 ## Next steps
 
-- Integrate the Android target side into AntiTox Code and test on a real
-  phone.
-- Verify the browser controller against real Chrome.
-- Add TLS for hosted model APIs, or document the local-proxy route.
-- Call the Rust model planner from the KSHANA loop.
+- Validate `soca-server --device android` live on a real phone against
+  AntiTox Code's `/android` and `/browser` MCP bridge.
+- Integrate the Android UI (settings card, Approve/Deny dialog, Kill switch,
+  audit viewer) into AntiTox Code (P2) after the next stable release.
+- Run `kshana check --canonical --strict kshana/agent.ksh` on a host with the
+  `kshana` CLI installed.
+- Verify the CDP browser controller against real Chrome and
+  `scripts/model-proxy.py` against a live hosted HTTPS API.
 
 ## License
 
