@@ -1,0 +1,9 @@
+[package]
+name = "soca-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "SOCA localhost HTTP API server (std-only)"
+
+[dependencies]
+soca-core = { path = "../soca-core" }
