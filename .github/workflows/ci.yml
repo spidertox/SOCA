@@ -26,9 +26,46 @@ jobs:
           targets: aarch64-linux-android
       - name: Build Android ARM64 binary
         env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
           ANDROID_API_LEVEL: "24"
-        run: bash scripts/build-android.sh
+        run: |
+          NDK=""
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          for candidate in \
+            "${ANDROID_NDK_LATEST_HOME:-}" \
+            "${ANDROID_NDK_HOME:-}" \
+            "${ANDROID_NDK_ROOT:-}"; do
+            if [[ -n "$candidate" && -d "$candidate/toolchains/llvm/prebuilt/linux-x86_64/bin" ]]; then
+              NDK="$candidate"
+              break
+            fi
+          done
+          if [[ -z "$NDK" && -d "$SDK_ROOT/ndk" ]]; then
+            LATEST="$(find "$SDK_ROOT/ndk" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1 || true)"
+            if [[ -n "$LATEST" && -d "$LATEST/toolchains/llvm/prebuilt/linux-x86_64/bin" ]]; then
+              NDK="$LATEST"
+            fi
+          fi
+          if [[ -z "$NDK" ]]; then
+            SDKMANAGER=""
+            for sm in "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "$(command -v sdkmanager || true)"; do
+              if [[ -n "$sm" && -x "$sm" ]]; then
+                SDKMANAGER="$sm"
+                break
+              fi
+            done
+            if [[ -z "$SDKMANAGER" ]]; then
+              echo "error: no Android NDK found and sdkmanager unavailable" >&2
+              ls -la "$SDK_ROOT" 2>&1 || true
+              exit 1
+            fi
+            NDK_VER="27.2.12479018"
+            echo "Installing Android NDK $NDK_VER via sdkmanager..."
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "ndk;$NDK_VER" >/dev/null
+            NDK="$SDK_ROOT/ndk/$NDK_VER"
+          fi
+          echo "Using ANDROID_NDK_HOME=$NDK"
+          export ANDROID_NDK_HOME="$NDK"
+          bash scripts/build-android.sh
       - uses: actions/upload-artifact@v4
         with:
           name: soca-server-aarch64-android
