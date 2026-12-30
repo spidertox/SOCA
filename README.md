@@ -1,3 +1,5 @@
+![SOCA — SpiderTox Labs Open Computer Agent](docs/readme/hero-poster.svg)
+
 # About SpiderTox Labs Open Computer Agent (SOCA)
 
 SpiderTox Labs Open Computer Agent (SOCA) provides an agent runtime and
