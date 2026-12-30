@@ -1,30 +1,39 @@
-<div align="center">
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/soca-dark.svg">
+    <img src="docs/readme/soca-light.svg" width="820" alt="SpiderTox Labs Open Computer Agent (SOCA)">
+  </picture>
+</p>
 
-![SOCA — SpiderTox Labs Open Computer Agent](docs/readme/hero-poster.svg)
+<h3 align="center">Run AI agents across your phone from one terminal.</h3>
 
-<h1><font color="#B6FF3B">S</font>piderTox Labs <font color="#B6FF3B">O</font>pen <font color="#B6FF3B">C</font>omputer <font color="#B6FF3B">A</font>gent</h1>
+<p align="center">
+  <a href="https://spidertox-labs.pages.dev"><img src="https://img.shields.io/badge/SpiderTox-Labs-5B21B6?style=for-the-badge" alt="SpiderTox Labs"></a>
+  <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-core-000000?style=for-the-badge&logo=rust&logoColor=white" alt="Rust"></a>
+  <a href="https://github.com/spidertox/kshana"><img src="https://img.shields.io/badge/KSHANA-agent_loop-D4A017?style=for-the-badge" alt="KSHANA"></a>
+  <a href="#quickstart"><img src="https://img.shields.io/badge/tests-58%2F58_passing-B6FF3B?style=for-the-badge" alt="Tests"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL_3.0-blue?style=for-the-badge" alt="License"></a>
+</p>
 
-<h3>Run AI agents across your phone from one terminal.</h3>
-
-[![SpiderTox Labs](https://img.shields.io/badge/SpiderTox-Labs-5B21B6?style=for-the-badge)](https://spidertox-labs.pages.dev)
-[![Rust](https://img.shields.io/badge/Rust-core-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org)
-[![KSHANA](https://img.shields.io/badge/KSHANA-agent_loop-D4A017?style=for-the-badge)](https://github.com/spidertox/kshana)
-[![Tests](https://img.shields.io/badge/tests-47%2F47_passing-B6FF3B?style=for-the-badge)](#quickstart)
-[![License](https://img.shields.io/badge/License-GPL_3.0-blue?style=for-the-badge)](LICENSE)
-
-**[Controllers](#controllers-and-target-access)** ·
-**[Modes](#execution-modes)** ·
-**[Quickstart](#quickstart)** ·
-**[Security](#security-model)** ·
-**[Status](#status)** ·
-**[AntiTox Code](https://antitox-code.pages.dev/)**
-
-</div>
+<p align="center">
+  <strong>
+  <a href="#controllers-and-target-access">Controllers</a> &nbsp;·&nbsp;
+  <a href="#execution-modes">Modes</a> &nbsp;·&nbsp;
+  <a href="#quickstart">Quickstart</a> &nbsp;·&nbsp;
+  <a href="#security-model">Security</a> &nbsp;·&nbsp;
+  <a href="#status">Status</a> &nbsp;·&nbsp;
+  <a href="https://antitox-code.pages.dev/">AntiTox Code</a>
+  </strong>
+</p>
 
 **SOCA** is an open toolkit for secure computer use by AI agents across
 Android applications, browsers and terminals. Use it to run a task on a
 linked phone, vary the models used for planning and execution, and inspect
 tool approvals, recorded actions and outcomes.
+
+<p align="center">
+  <img src="docs/readme/hero-poster.svg" width="880" alt="SOCA — phone observation UI, controllers, and policy states">
+</p>
 
 # About SpiderTox Labs Open Computer Agent (SOCA)
 
