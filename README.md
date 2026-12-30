@@ -1,4 +1,30 @@
+<div align="center">
+
 ![SOCA — SpiderTox Labs Open Computer Agent](docs/readme/hero-poster.svg)
+
+<h1><font color="#B6FF3B">S</font>piderTox Labs <font color="#B6FF3B">O</font>pen <font color="#B6FF3B">C</font>omputer <font color="#B6FF3B">A</font>gent</h1>
+
+<h3>Run AI agents across your phone from one terminal.</h3>
+
+[![SpiderTox Labs](https://img.shields.io/badge/SpiderTox-Labs-5B21B6?style=for-the-badge)](https://spidertox-labs.pages.dev)
+[![Rust](https://img.shields.io/badge/Rust-core-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org)
+[![KSHANA](https://img.shields.io/badge/KSHANA-agent_loop-D4A017?style=for-the-badge)](https://github.com/spidertox/kshana)
+[![Tests](https://img.shields.io/badge/tests-47%2F47_passing-B6FF3B?style=for-the-badge)](#quickstart)
+[![License](https://img.shields.io/badge/License-GPL_3.0-blue?style=for-the-badge)](LICENSE)
+
+**[Controllers](#controllers-and-target-access)** ·
+**[Modes](#execution-modes)** ·
+**[Quickstart](#quickstart)** ·
+**[Security](#security-model)** ·
+**[Status](#status)** ·
+**[AntiTox Code](https://antitox-code.pages.dev/)**
+
+</div>
+
+**SOCA** is an open toolkit for secure computer use by AI agents across
+Android applications, browsers and terminals. Use it to run a task on a
+linked phone, vary the models used for planning and execution, and inspect
+tool approvals, recorded actions and outcomes.
 
 # About SpiderTox Labs Open Computer Agent (SOCA)
 
