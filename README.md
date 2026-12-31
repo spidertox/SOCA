@@ -4,6 +4,7 @@
 
 <h1><font color="#B6FF3B">S</font>piderTox Labs <font color="#B6FF3B">O</font>pen <font color="#B6FF3B">C</font>omputer <font color="#B6FF3B">A</font>gent</h1>
 
+<<<<<<< HEAD
 <h3>Run AI agents across your phone from one terminal.</h3>
 
 [![SpiderTox Labs](https://img.shields.io/badge/SpiderTox-Labs-5B21B6?style=for-the-badge)](https://spidertox-labs.pages.dev)
@@ -20,6 +21,20 @@
 **[AntiTox Code](https://antitox-code.pages.dev/)**
 
 </div>
+=======
+<p align="center">
+  <strong>
+  <a href="#controllers-and-target-access">Controllers</a> &nbsp;·&nbsp;
+  <a href="#execution-modes">Modes</a> &nbsp;·&nbsp;
+  <a href="#quickstart">Quickstart</a> &nbsp;·&nbsp;
+  <a href="#security-model">Security</a> &nbsp;·&nbsp;
+  <a href="#status">Status</a> &nbsp;·&nbsp;
+  <a href="https://antitox-code.pages.dev/">AntiTox Code</a> &nbsp;·&nbsp;
+  <a href="https://spidertox-labs.pages.dev/wiki">Wiki</a> &nbsp;·&nbsp;
+  <a href="https://www.reddit.com/user/spidertox/comments/1yx9rse/">Reddit</a>
+  </strong>
+</p>
+>>>>>>> 826594a (docs: add SpiderTox Wiki, Linktree, Reddit & social SEO links)
 
 **SOCA** is an open toolkit for secure computer use by AI agents across
 Android applications, browsers and terminals. Use it to run a task on a
@@ -173,3 +188,5 @@ policy engine checks every action before it reaches the target:
 GPL-3.0. See [LICENSE](LICENSE).
 
 SOCA is original SpiderTox Labs work for Android.
+
+**Links:** [SpiderTox Labs](https://spidertox-labs.pages.dev) · [AntiTox Code](https://antitox-code.pages.dev) · [Wiki](https://spidertox-labs.pages.dev/wiki) · [Linktree](https://linktr.ee/spidertox) · [Reddit post](https://www.reddit.com/user/spidertox/comments/1yx9rse/) · [GitHub](https://github.com/spidertox) · [X](https://x.com/Krishna_slxy) · [Telegram](https://t.me/spidertoxlabs)
